@@ -137,7 +137,16 @@ def preview(left, right):
     return canvas.tobytes()
 
 
-def verify(args, stream, valid, preview_path=None):
+REGION_METRICS = (
+    "selected_baseline_error_pct",
+    "full_selected_reduction_pct",
+    "adaptive_selected_reduction_pct",
+    "full_elsewhere_reduction_pct",
+    "adaptive_elsewhere_reduction_pct",
+)
+
+
+def verify(args, stream, valid, preview_path=None, frame_masks=None, comparison_stream=None):
     reference, base = source_readers(args)
     totals = np.zeros(4, dtype=np.float64)
     strong_totals = np.zeros(2, dtype=np.float64)
@@ -150,24 +159,39 @@ def verify(args, stream, valid, preview_path=None):
                "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                "-movflags", "+faststart"]
     video = writer(args.ffmpeg, "2560x720", args.fps, options, preview_path, "rgb24") if preview_path else nullcontext()
+    comparison = (
+        reader(args.ffmpeg, ["-i", str(comparison_stream)], pixel_format="gray")
+        if comparison_stream else nullcontext()
+    )
+    region_error = np.zeros((3, 2), dtype=np.float64)
     with reference as original, base as baseline, reader(
         args.ffmpeg, ["-i", str(stream)], pixel_format="gray",
-    ) as payload, video as display:
-        for _ in range(args.frames):
+    ) as payload, video as display, comparison as compared:
+        for index_frame in range(args.frames):
             target = get_frame(original, 3)
             before = get_frame(baseline, 3)
-            after = compose(before, get_frame(payload, 1), valid)
+            active = valid if frame_masks is None else valid & frame_masks[index_frame]
+            after = compose(before, get_frame(payload, 1), active)
             target_high = highpass(luma(target))
             strong = (np.abs(target_high) >= 8) & valid
             strong_pixels += np.count_nonzero(strong)
+            region_masks = (active, valid & ~active)
             for index, image in enumerate((before, after)):
                 rgb_error = square(image.astype(np.int16) - target)
                 detail_error = square(highpass(luma(image)) - target_high)
                 totals[index] += rgb_error[valid].sum()
                 totals[2 + index] += detail_error[valid].sum()
                 strong_totals[index] += detail_error[strong].sum()
+                if compared:
+                    for region, mask in enumerate(region_masks):
+                        region_error[index, region] += detail_error[mask].sum()
                 by_row = np.add.reduceat(np.where(valid, detail_error, 0), first_rows, axis=0)
                 tiles[index] += np.add.reduceat(by_row, first_cols, axis=1)
+            if compared:
+                full_image = compose(before, get_frame(compared, 1), valid)
+                full_error = square(highpass(luma(full_image)) - target_high)
+                for region, mask in enumerate(region_masks):
+                    region_error[2, region] += full_error[mask].sum()
             if display:
                 display.write(preview(before, after))
     if not strong_pixels:
@@ -175,7 +199,7 @@ def verify(args, stream, valid, preview_path=None):
     pixels = np.count_nonzero(valid) * args.frames
     improved_tiles = np.count_nonzero(tiles[1] < tiles[0])
     worse_tiles = np.count_nonzero(tiles[1] > tiles[0])
-    return {
+    metrics = {
         "rgb_psnr_before": psnr(totals[0], 3 * pixels),
         "rgb_psnr_after": psnr(totals[1], 3 * pixels),
         "detail_psnr_before": psnr(totals[2], pixels),
@@ -187,6 +211,22 @@ def verify(args, stream, valid, preview_path=None):
         "tiles_tied": tiles[0].size - improved_tiles - worse_tiles,
         "strong_detail_pixels": strong_pixels,
     }
+    baseline_error, adaptive_error, full_error = region_error
+
+    def reduction(actual, original):
+        return 100 * (1 - actual / original) if original else ""
+
+    if comparison_stream:
+        values = (
+            100 * baseline_error[0] / baseline_error.sum() if baseline_error.sum() else "",
+            reduction(full_error[0], baseline_error[0]),
+            reduction(adaptive_error[0], baseline_error[0]),
+            reduction(full_error[1], baseline_error[1]),
+            reduction(adaptive_error[1], baseline_error[1]),
+        )
+    else:
+        values = ("",) * len(REGION_METRICS)
+    return {**metrics, **dict(zip(REGION_METRICS, values))}
 
 
 def main():
