@@ -1,5 +1,49 @@
 # GVC1D 局部細節補強實驗
 
+## 三支影片的全畫面紋理補強
+
+這組實驗把固定海報座標擴大到 Mobcal、ParkRun 和 FourPeople 的每張影格。在編碼端，先把原片與 GVC1D 重建轉成亮度，再用 3×3 模糊取出各自的高頻細節。將兩者的高頻差做成單通道 H.264 側流。解碼時讀回側流，把還原的亮度修正量加到同一張 GVC1D 重建的三個 RGB 通道，並限制在 0–255。這樣每一區都可以使用補充資料，也能同時量出全片的畫質和額外碼率。
+
+### 測試材料與指標
+
+- 三支原片各 120 幀、1280×720，來自第 10–129 幀（從 0 起算）。讀入課程的 I420 YUV，按 BT.709 limited-range 轉 RGB，三支 YUV 的 SHA-256 均符合課程序列規格。
+- 三片同一來源的比較使用 Drive 展示 MP4 的 GVC1D 左半邊。該 MP4 已為展示重新編碼，因此評分排除左上角 176×72 的標籤範圍。FourPeople 另外使用 nano4 的 QP 7 重建 PNG 在整張畫面複驗。
+- RGB PSNR 衡量還原像素的接近程度。細節 PSNR 以原片與重建的有符號亮度高頻分量為輸入，固定以 255 當峰值。強紋理 PSNR 只在原片高頻絕對值至少為 8 的像素計算。所有 PSNR 均先把 120 幀的誤差平方加總，再換算成 dB。
+- 以 64×64 網格切分畫面，包含底端不足 64 像素的區塊。每格加總 120 幀的細節誤差，分別統計誤差下降、上升或持平的區塊。側流碼率按 H.264 檔案 bytes × 8 ÷ 片長計算，表中的數字為額外 kbps。
+
+### 實測結果
+
+| 影片與基準 | CRF | 額外 kbps | RGB PSNR 變化 | 細節 PSNR 變化 | 強紋理 PSNR 變化 | 改善／退步／持平區塊 |
+|---|---:|---:|---:|---:|---:|---:|
+| Mobcal（展示 MP4） | 38 | 252.35 | +0.22 dB | +0.30 dB | +0.49 dB | 204／32／4 |
+| Mobcal（展示 MP4） | 30 | 1437.10 | +1.01 dB | +1.49 dB | +1.96 dB | 234／4／2 |
+| ParkRun（展示 MP4） | 38 | 261.39 | +0.02 dB | +0.03 dB | +0.08 dB | 118／120／2 |
+| ParkRun（展示 MP4） | 30 | 2825.24 | +0.89 dB | +1.29 dB | +1.60 dB | 227／11／2 |
+| FourPeople（展示 MP4） | 38 | 78.36 | +0.41 dB | +0.84 dB | +1.48 dB | 115／77／48 |
+| FourPeople（展示 MP4） | 30 | 373.08 | +1.00 dB | +2.07 dB | +3.30 dB | 169／45／26 |
+| FourPeople（nano4 PNG） | 38 | 79.79 | +0.39 dB | +0.77 dB | +1.37 dB | 117／68／55 |
+| FourPeople（nano4 PNG） | 30 | 373.14 | +1.01 dB | +2.03 dB | +3.29 dB | 169／51／20 |
+
+兩個 CRF 在三支素材上都提高平均細節 PSNR。CRF 38 的 ParkRun 有 118 格改善、120 格退步、2 格持平，整體改善幅度很小。CRF 30 的 ParkRun 明顯改善更多區塊，但側流超過 2.8 Mbps。這組實驗量的是加入側流後的畫質取捨。若要判斷同碼率的壓縮效率，仍須比較使用相同總資料量的整幅編碼。
+
+完整數據在 [三片與 nano4 複驗 CSV](results/full_frame_texture.csv)。輸出 MP4 是 2560×720 的全畫面並排展示，左邊是 GVC1D，右邊是加入側流後的畫面。所有分數都在並排 MP4 重新編碼前計算。
+
+### 重跑全畫面實驗
+
+準備 FFmpeg（含 libx264）、Python、NumPy 以及 Pillow 10.1 或更新版本。原片格式、起訖影格與 SHA-256 見[團隊序列規格](https://github.com/harry0816web/NYCU-Video-Compression-Final-Project/blob/main/experiment/metadata.csv)。展示輸入使用[團隊的並排 MP4](https://drive.google.com/drive/folders/15lbYxa5WNxk9lNPjNcRqOMB9ttvrzQ1C)。
+
+```bash
+python -m pip install -r requirements.txt
+python texture_sidecar.py --name Mobcal --reference TestSeq1.yuv \
+  --baseline TestSeq1_GVC1D_vs_HEVC.mp4 --baseline-kind demo --fps 50 \
+  --crf 38 30 --preview-crf 30 --output outputs/full-frame
+```
+
+ParkRun 使用 `--name ParkRun`、`TestSeq2` 和 `--fps 50`。FourPeople 使用 `--name FourPeople`、`TestSeq3` 和 `--fps 60`。要用無損重建複驗，可傳入 PNG 路徑樣式 `recon/0000_recon_%03d.png` 並使用 `--baseline-kind png`。程式會寫出 H.264 側流、量測 CSV 和指定 CRF 的並排展示。
+
+## 原版 FourPeople 海報補丁
+
+
 **在 nano4 的 FourPeople 實測中，只為海報小字加一段 H.264 側流，就讓該區域的 RGB PSNR 從 17.920 dB 提升到 31.284 dB。** 這組設定多用 36.892 kbps，約等於 GVC1D QP 7 主碼率的 8.2%。
 
 ## 想解決的問題
