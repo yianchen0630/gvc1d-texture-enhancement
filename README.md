@@ -1,5 +1,16 @@
 # GVC1D 局部細節補強實驗
 
+## 補強前後對照影片
+
+四支 MP4 放在 [Google Drive 影片資料夾](https://drive.google.com/drive/folders/14GMilaWUh86i8LLrFKFDxzaKJnP94Cr3)。左側是 GVC1D 重建，右側是加入側流後的畫面。
+
+| 檔名 | 畫面內容 |
+|---|---|
+| `01_FourPeople_Poster_ROI_CRF34.mp4` | FourPeople 固定海報補丁（CRF 34），下方附文字放大。 |
+| `02_Mobcal_Full_Frame_Texture.mp4` | Mobcal 全畫面紋理補強。 |
+| `03_ParkRun_Full_Frame_Texture.mp4` | ParkRun 全畫面紋理補強。 |
+| `04_FourPeople_Full_Frame_Texture.mp4` | FourPeople 全畫面紋理補強，使用 nano4 的重建影格。 |
+
 ## nano4 三支影片自動選區實驗
 
 以 Mobcal、ParkRun 和 FourPeople 的 GVC1D QP 7 重建 PNG 為共同基準。每支原片固定 120 幀，依課程 SHA-256 確認來源。這一輪使用原始解析度的 120 幀 RGB 重建，評分涵蓋整張畫面。
